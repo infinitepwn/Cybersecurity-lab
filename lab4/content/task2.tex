@@ -1,0 +1,584 @@
+\section{任务二：DNS反射放大攻击实验}
+
+\subsection{实验环境与网络拓扑}
+本次任务使用 VirtualBox 搭建 DNS 反射放大攻击实验环境，
+通过 OpenWRT 路由器连接四个相互独立的内部网络，
+分别部署攻击者主机、受害者主机、权威 DNS 服务器和三台递归 DNS 服务器。
+网络拓扑如图~\ref{fig:task2-topology} 所示。
+
+\labfigure[0.88\linewidth]
+{figures/task2/当前的拓扑结构.png}
+{DNS反射放大攻击实验拓扑}
+{fig:task2-topology}
+实验中各主机的 IP 地址及其承担的功能如表~\ref{tab:task2-hosts} 所示。
+
+\begin{table}[H]
+    \centering
+    \caption{DNS反射放大攻击实验主机信息}
+    \label{tab:task2-hosts}
+    \begin{tabular}{c c c}
+        \toprule
+        主机名称 & IP地址 & 主要功能 \\
+        \midrule
+        Attacker & 192.168.5.100 & 攻击者主机 \\
+        Victim & 192.168.3.100 & 受害者主机 \\
+        Server & 192.168.4.100 & 权威DNS服务器 \\
+        User & 192.168.2.10 & 递归DNS服务器1 \\
+        HostC & 192.168.2.20 & 递归DNS服务器2 \\
+        Resolver3 & 192.168.2.30 & 递归DNS服务器3 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+其中，OpenWRT 的四个网络接口分别配置为
+\texttt{192.168.5.1/24}、\texttt{192.168.4.1/24}、
+\texttt{192.168.3.1/24} 和 \texttt{192.168.2.1/24}，
+实现不同实验网段之间的数据转发。
+在实验正式开始前，通过 Ping 测试验证各网段之间的连通性，
+确保攻击者主机能够访问三台递归 DNS 服务器，
+受害者主机能够正常发送 DNS 查询，
+递归 DNS 服务器能够与权威 DNS 服务器进行通信。
+
+\subsection{权威 DNS 服务器配置}
+首先，在 Server 主机上安装 BIND9，
+将其配置为 \texttt{seclab.online} 的权威 DNS 服务器。
+在 \texttt{/etc/bind/named.conf.options} 文件中，
+设置服务器监听地址为 \texttt{192.168.4.100}，
+并通过 \texttt{recursion no;} 关闭递归解析功能，
+使该服务器仅承担权威解析任务。
+随后，在 \texttt{/etc/bind/named.conf.local} 中添加
+\texttt{seclab.online} 的权威区域配置：
+
+\Needspace{7\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={权威DNS区域配置}]
+zone "seclab.online" {
+    type master;
+    file "/etc/bind/db.seclab.online";
+};
+\end{lstlisting}
+\end{samepage}
+
+其中，\texttt{type master} 表示该服务器维护区域的权威数据，
+\texttt{db.seclab.online} 为对应的区域数据库文件。
+在区域数据库中配置 SOA、NS、A、MX、TXT 等类型的 DNS 资源记录，
+使服务器能够对同一域名返回多种类型的解析结果，
+为后续 DNS ANY 查询及响应报文长度测量提供实验条件。
+完成配置后，执行以下命令检查配置文件及区域文件的正确性：
+
+\Needspace{6\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={权威DNS配置文件与区域文件检查}]
+sudo named-checkconf -z
+sudo named-checkzone seclab.online \
+    /etc/bind/db.seclab.online
+\end{lstlisting}
+\end{samepage}
+
+检查结果显示区域加载成功，
+且 \texttt{named-checkzone} 返回 \texttt{OK}，
+说明权威区域配置正确。
+随后重新启动 BIND9 服务：
+
+\Needspace{5\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={BIND9服务重启与状态检查}]
+sudo systemctl restart named
+sudo systemctl status named
+\end{lstlisting}
+\end{samepage}
+
+服务状态显示 \texttt{active (running)}，
+说明 BIND9 已正常启动。
+最后，通过以下命令验证权威 DNS 解析功能：
+
+\Needspace{5\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={权威DNS解析功能验证}]
+dig @192.168.4.100 seclab.online A +norecurse
+\end{lstlisting}
+\end{samepage}
+
+查询结果返回 \texttt{NOERROR}，
+且 DNS 响应标志中包含 \texttt{aa}，
+表示该响应由权威 DNS 服务器生成。
+同时，Answer Section 中返回
+\texttt{seclab.online} 对应的地址
+\texttt{192.168.4.100}，
+说明权威 DNS 服务器已经成功部署。
+
+\labfigure[0.85\linewidth]
+{figures/task2/02_权威DNS解析成功.png}
+{权威DNS服务器解析结果}
+{fig:task2-authoritative}
+
+\subsection{三台递归 DNS 服务器配置}
+本实验分别在 User、HostC 和 Resolver3 三台主机上安装 BIND9，
+将其配置为递归 DNS 服务器，
+对应的 IP 地址分别为
+\texttt{192.168.2.10}、
+\texttt{192.168.2.20} 和
+\texttt{192.168.2.30}。
+三台递归服务器采用基本相同的配置，
+仅监听的 IP 地址不同。
+首先，在 \texttt{/etc/bind/named.conf.options} 中
+设置 \texttt{recursion yes;}，
+开启递归解析功能，
+并通过 \texttt{allow-query}、
+\texttt{allow-recursion} 和
+\texttt{allow-query-cache}
+限制允许使用 DNS 服务的实验网段。
+随后，在 \texttt{/etc/bind/named.conf.local}
+中配置针对 \texttt{seclab.online} 的定向转发规则：
+
+\Needspace{10\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={递归DNS服务器定向转发配置}]
+zone "seclab.online" {
+    type forward;
+    forward only;
+    forwarders {
+        192.168.4.100;
+    };
+};
+\end{lstlisting}
+\end{samepage}
+
+其中，\texttt{forward only} 表示对于该区域的查询，
+仅向指定的上游 DNS 服务器进行转发。
+本实验将三台递归服务器的上游地址统一设置为
+\texttt{192.168.4.100}。
+因此，当递归服务器收到关于
+\texttt{seclab.online} 的查询请求时，
+若本地缓存中不存在有效结果，
+便向权威服务器转发查询，
+获取解析结果后返回客户端并进行缓存。
+完成配置后，分别检查 BIND9 配置文件，
+并重新启动 DNS 服务。
+最后，在 Victim 主机上分别向三台递归 DNS 服务器发起查询：
+
+\Needspace{6\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={三台递归DNS服务器解析验证}]
+dig @192.168.2.10 seclab.online A
+dig @192.168.2.20 seclab.online A
+dig @192.168.2.30 seclab.online A
+\end{lstlisting}
+\end{samepage}
+
+实验结果显示，三台递归服务器均能够返回正确的
+\texttt{192.168.4.100} 地址，
+DNS 响应状态为 \texttt{NOERROR}，
+且标志位中包含 \texttt{ra}，
+说明三台服务器均已成功提供递归解析服务。
+
+\labfigure[0.82\linewidth]
+{figures/task2/03_递归DNS配置.png.png}
+{递归DNS服务器配置}
+{fig:task2-recursive-config}
+
+\labfigure[0.82\linewidth]
+{figures/task2/04_DNS定向转发配置.png.png}
+{递归DNS服务器定向转发配置}
+{fig:task2-forward-config}
+
+\subsection{DNS 正常解析过程验证}
+完成权威 DNS 和递归 DNS 的配置后，
+使用 \texttt{dig} 与 \texttt{tcpdump}
+验证正常 DNS 查询过程。
+首先，在权威 DNS 服务器 Server 上执行抓包命令：
+
+\Needspace{5\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={权威DNS服务器抓包命令}]
+sudo tcpdump -ni enp0s3 -vvv \
+    'host 192.168.2.30 and port 53'
+\end{lstlisting}
+\end{samepage}
+
+随后，在 Victim 主机上通过第三台递归 DNS
+查询 \texttt{www.seclab.online} 的 A 记录：
+
+\Needspace{5\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={通过递归DNS查询A记录}]
+dig @192.168.2.30 www.seclab.online A
+\end{lstlisting}
+\end{samepage}
+
+在递归服务器未命中相应缓存的情况下，
+Server 主机捕获到了两条对应的 DNS 报文：
+第一条为递归服务器
+\texttt{192.168.2.30}
+向权威服务器
+\texttt{192.168.4.100}
+发送的 DNS 查询请求；
+第二条为权威服务器返回给递归服务器的 DNS 响应。
+根据抓包结果，
+查询报文的 IPv4 长度为 102 B，
+响应报文的 IPv4 长度为 118 B，
+表明递归服务器与权威服务器之间
+成功完成了一次 DNS 查询与响应过程。
+与此同时，Victim 主机上的 \texttt{dig}
+返回了正确的解析结果，
+说明递归服务器能够将权威服务器返回的信息
+传递给客户端。
+由此验证了本实验中 DNS 正常解析链路的正确性，
+为后续 DNS 反射放大攻击提供了基础。
+
+\labfigure[0.95\linewidth]
+{figures/task2/实验二_DNS正常查询与响应抓包.png}
+{DNS正常查询与响应报文}
+{fig:task2-normal-dns}
+
+\subsection{DNS 反射放大攻击实验}
+
+\paragraph{（1）攻击原理与报文构造}
+DNS 反射放大攻击主要利用 UDP 协议无连接的特点，
+以及 DNS 查询请求与解析响应之间可能存在的数据量差异。
+在允许源 IP 地址伪造的网络环境中，
+攻击者可以构造源 IP 为受害者地址的 DNS 查询请求。
+递归 DNS 服务器接收到请求后，
+根据请求报文中的源 IP 地址发送解析响应，
+使受害者收到并非由其主动请求的 DNS 流量。
+若 DNS 响应报文大于原始查询报文，
+便能够在实现流量反射的同时产生放大效果。
+本实验在 Attacker 主机上使用 Scapy
+构造 DNS ANY 查询请求，
+将请求源地址设置为 Victim 的 IP 地址，
+并将请求分别发送至三台递归 DNS 服务器。
+Scapy 构造的核心协议字段如下：
+
+\Needspace{20\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=Python,caption={Scapy构造DNS反射请求的主要协议字段}]
+IP(
+    src="192.168.3.100",
+    dst=resolver
+)
+UDP(
+    sport=53000,
+    dport=53
+)
+DNS(
+    id=0x1234,
+    rd=1,
+    qd=DNSQR(
+        qname="seclab.online.",
+        qtype=255
+    ),
+    ar=DNSRROPT(rclass=1232)
+)
+\end{lstlisting}
+\end{samepage}
+
+其中，IP 层的源地址
+\texttt{192.168.3.100}
+为受害者主机地址，
+目的地址为当前选定的递归 DNS 服务器。
+UDP 目的端口设置为 53，
+对应 DNS 服务端口。
+DNS 层的 \texttt{rd=1}
+表示请求递归解析，
+\texttt{qtype=255}
+表示 ANY 类型查询。
+本实验中的 ANY 查询可以返回
+A、NS、SOA、TXT 和 MX 等多种资源记录。
+此外，使用 \texttt{DNSRROPT}
+构造 EDNS0 扩展记录，
+声明支持较大的 UDP DNS 消息，
+以满足实验中的 DNS 响应需求。
+
+\paragraph{（2）DNS 反射攻击过程}
+在 Attacker 和 Victim 两台主机上分别开启
+\texttt{tcpdump}，
+捕获 DNS 查询与响应报文。
+随后，在 Attacker 上运行 Scapy 测试脚本，
+向三台递归 DNS 服务器各发送两次
+源 IP 为受害者地址的 DNS ANY 查询，
+总共发送 6 个请求报文。
+从 Attacker 的抓包结果可以观察到，
+虽然请求报文实际由攻击者主机发出，
+但其源 IP 均为
+\texttt{192.168.3.100}，
+目的 IP 则分别为三台递归 DNS 服务器的地址。
+随后，在 Victim 的抓包结果中，
+观察到了来自三台递归 DNS 服务器的
+6 个 DNS 响应报文。
+通过比较请求和响应中的 DNS 事务 ID、
+查询域名以及 UDP 端口，
+可以确认响应与先前发送的请求一一对应。
+这表明递归 DNS 服务器按照伪造的源 IP
+将解析响应发送至 Victim，
+而非实际发送请求的 Attacker，
+从而成功验证了 DNS 流量反射机制。
+建议使用彩排时左右并排的完整截图
+
+\labfigure[0.98\linewidth]
+{figures/task2/Pasted image 20261123204943.png}
+{DNS反射放大攻击请求与响应抓包对比}
+{fig:task2-reflection}
+
+\paragraph{（3）DNS 放大倍率计算}
+进一步分析攻击者与受害者两侧的抓包结果。
+Attacker 发送的单个 DNS ANY 请求，
+IPv4 报文长度为 70 B，
+其中 IPv4 首部占 20 B，
+UDP 首部占 8 B，
+DNS 查询消息占 42 B。
+Victim 接收到的单个 DNS 响应，
+IPv4 报文长度为 203 B，
+其中 IPv4 首部占 20 B，
+UDP 首部占 8 B，
+DNS 响应消息占 175 B。
+因此，将单次 DNS 响应报文长度
+与请求报文长度之比定义为放大倍率：
+
+\[
+A=\frac{L_{\mathrm{response}}}
+        {L_{\mathrm{request}}}
+\]
+
+代入本次实验数据，得到：
+
+\[
+A=\frac{203}{70}=\boxed{2.90}
+\]
+
+即攻击者每发送一个 70 B 的 IPv4 请求报文，
+便可以使受害者收到一个 203 B 的 DNS 响应报文，
+产生约 2.90 倍的流量放大效果。
+本次测试共发送 6 个请求，
+且均观察到了对应的完整响应，
+因此攻击者发送的 IPv4 报文总长度为：
+
+\[
+L_{\mathrm{send}}=6\times70=420\ \mathrm{B}
+\]
+
+受害者接收到的 DNS 响应 IPv4 总长度为：
+
+\[
+L_{\mathrm{recv}}=6\times203=1218\ \mathrm{B}
+\]
+
+由此可得：
+
+\[
+\frac{L_{\mathrm{recv}}}{L_{\mathrm{send}}}
+=\frac{1218}{420}=2.90
+\]
+
+实验结果表明，
+通过伪造源 IP 并利用 DNS ANY 查询，
+攻击者可以借助多个递归 DNS 服务器，
+使较小的查询流量转化为发送给受害者的
+较大 DNS 响应流量。
+本实验验证了 DNS 反射与流量放大机制，
+但未进行持续高流量拒绝服务测试。
+
+\subsection{DNS 反射放大攻击防御实验}
+
+\paragraph{（1）Rate Limiting 防御配置}
+为了验证 DNS 反射放大攻击的防御效果，
+本实验采用 BIND9 提供的
+Response Rate Limiting（RRL，响应速率限制）机制。
+RRL 通过限制短时间内符合条件的重复 DNS 响应，
+减少 DNS 服务器产生的响应流量。
+在第一台递归 DNS 服务器
+\texttt{192.168.2.10}
+的 \texttt{/etc/bind/named.conf.options} 中
+增加如下配置：
+
+\Needspace{6\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={BIND9响应速率限制配置}]
+rate-limit {
+    responses-per-second 3;
+};
+\end{lstlisting}
+\end{samepage}
+
+该配置对重复或相似的 DNS 响应实施速率控制，
+并非对每个客户端严格实行每秒三个响应的固定限制。
+当响应超过相应的限速条件时，
+BIND9 可以直接丢弃部分响应，
+或者返回设置了 TC 标志的截断响应，
+从而减少服务器输出的 DNS 流量。
+第二台递归 DNS 服务器
+\texttt{192.168.2.20}
+不配置 RRL，
+作为防御实验的对照组。
+
+\labfigure[0.82\linewidth]
+{figures/task2/实验二_RateLimiting配置.png}
+{DNS响应速率限制配置}
+{fig:task2-rrl-config}
+
+\paragraph{（2）防御效果对照测试}
+在 Victim 主机上使用 \texttt{tcpdump}
+同时监听来自 DNS1 和 DNS2 的 DNS 报文：
+
+\Needspace{5\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={Victim主机DNS响应抓包命令}]
+sudo tcpdump -ni enp0s3 -tt \
+'udp port 53 and (host 192.168.2.10 or host 192.168.2.20)'
+\end{lstlisting}
+\end{samepage}
+
+随后，分别向启用 RRL 和未启用 RRL
+的两台递归 DNS 服务器发送 8 次正常的
+DNS ANY 查询。
+查询使用相同的域名、查询类型及参数，
+以比较不同防御配置下服务器的响应行为。
+首先测试启用 RRL 的 DNS1：
+
+\Needspace{8\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={启用RRL的DNS1查询测试}]
+for i in $(seq 1 8); do
+    dig @192.168.2.10 seclab.online ANY \
+        +notcp +ignore +nocookie \
+        +tries=1 +time=1 +noall +comments
+done
+\end{lstlisting}
+\end{samepage}
+
+随后测试未启用 RRL 的 DNS2：
+
+\Needspace{8\baselineskip}
+\begin{samepage}
+\begin{lstlisting}[language=bash,caption={未启用RRL的DNS2查询测试}]
+for i in $(seq 1 8); do
+    dig @192.168.2.20 seclab.online ANY \
+        +notcp +ignore +nocookie \
+        +tries=1 +time=1 +noall +comments
+done
+\end{lstlisting}
+\end{samepage}
+
+对两组查询的抓包结果进行统计，
+重点比较完整 DNS 响应、截断响应
+以及未捕获响应的数量。
+实验结果如表~\ref{tab:task2-rrl} 所示。
+
+\begin{table}[htbp]
+    \centering
+    \caption{Rate Limiting防御效果对照}
+    \label{tab:task2-rrl}
+    \begin{tabular}{c c c}
+        \toprule
+        统计项目 & DNS1（启用RRL） & DNS2（未启用RRL） \\
+        \midrule
+        查询次数 & 8 & 8 \\
+        完整响应 & 5 & 8 \\
+        截断响应 & 2 & 0 \\
+        未捕获响应 & 1 & 0 \\
+        完整响应比例 & 62.5\% & 100\% \\
+        IPv4响应总流量 & 1155 B & 1624 B \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+从抓包结果中可以看出，
+未启用 RRL 的 DNS2 对 8 次查询均返回完整响应。
+而启用 RRL 的 DNS1
+仅返回了 5 次完整响应，
+另外出现 2 次截断响应，
+以及 1 次未捕获到对应响应的情况。
+其中，截断响应设置了 DNS 首部中的
+TC（Truncated）标志，
+表明服务器通过返回较短的响应
+限制重复查询产生的流量。
+
+
+\labfigure[0.95\linewidth]
+{figures/task2/实验二_RRL防御效果对比1.png}
+{启用RRL后的DNS响应结果}
+{fig:task2-rrl-enabled}
+
+\labfigure[0.95\linewidth]
+{figures/task2/实验二_RRL防御效果对比2.png}
+{未启用RRL的DNS响应结果}
+{fig:task2-rrl-disabled}
+
+\paragraph{（3）防御效果定量分析}
+根据抓包数据，
+完整 DNS 响应的 IPv4 报文长度为 203 B，
+截断响应的 IPv4 报文长度为 70 B。
+因此，启用 RRL 的 DNS1
+返回的 DNS 响应总流量为：
+
+\[
+L_1=5\times203+2\times70
+=\boxed{1155\ \mathrm{B}}
+\]
+
+未启用 RRL 的 DNS2
+返回的 DNS 响应总流量为：
+
+\[
+L_2=8\times203
+=\boxed{1624\ \mathrm{B}}
+\]
+
+定义本次测试中的响应流量降低比例为：
+
+\[
+\eta=\frac{L_2-L_1}{L_2}
+\]
+
+计算得到：
+
+\[
+\eta=\frac{1624-1155}{1624}
+\approx\boxed{28.88\%}
+\]
+
+因此，在本次短序列对照实验中，
+启用 RRL 的 DNS1
+相较于未启用 RRL 的 DNS2，
+返回的 DNS 响应 IPv4 总流量降低约 28.88\%。
+实验结果说明，
+RRL 能够通过限制重复 DNS 响应、
+返回截断报文以及丢弃部分响应等方式，
+减少 DNS 服务器的响应流量，
+从而缓解 DNS 反射放大攻击的影响。
+
+
+\subsection{实验结果分析与小结}
+本次实验在 VirtualBox 环境中，
+利用 OpenWRT 构建了相互独立的实验网段，
+并通过 BIND9 完成了一台权威 DNS 服务器
+和三台递归 DNS 服务器的部署。
+通过正常 DNS 查询及抓包验证，
+确认了权威 DNS 与递归 DNS
+之间的通信关系及解析过程。
+在 DNS 反射放大攻击实验中，
+通过 Scapy 构造源 IP 为受害者地址的
+DNS ANY 查询报文，
+向三台递归 DNS 服务器发送测试请求。
+在 Attacker 与 Victim 两端的抓包结果中，
+观察到了伪造请求与反射响应之间的对应关系，
+从而验证了 DNS 反射攻击的基本原理。
+根据实际报文长度计算，
+单次 DNS 请求和响应的 IPv4 报文长度
+分别为 70 B 和 203 B，
+对应的流量放大倍率为 2.90 倍。
+在防御实验中，
+通过对启用和未启用 RRL 的 DNS 服务器
+进行对照测试，
+发现启用 RRL 后出现了响应截断和
+未捕获响应的现象。
+根据本次抓包结果统计，
+启用 RRL 的服务器响应流量
+相较于对照服务器减少约 28.88\%，
+说明 RRL 能够在一定程度上抑制
+重复 DNS 查询产生的响应流量。
+通过本次实验，
+进一步理解了 DNS 协议中源地址伪造、
+反射放大及响应速率限制的工作机制，
+同时熟悉了 Scapy 报文构造、
+BIND9 配置与 tcpdump 抓包分析等操作，
+加深了对 DNS 安全风险及其防御方法的认识。
