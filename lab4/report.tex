@@ -3,6 +3,8 @@
 \usepackage{booktabs}  % 支持 \toprule 等三线表命令
 \usepackage{needspace} % 需要时将完整代码块移至下一页
 \usepackage{multirow}  % 表格中跨行显示主机角色和用途
+\usepackage{indentfirst}
+\setlength{\parindent}{2em}
 
 % 封面信息
 \course{网络安全}
@@ -30,6 +32,9 @@
 \begin{document}
 \makecover
 
+\tableofcontents
+\clearpage
+
 \input{content/1lab_target.tex}
 \input{content/2lab_principle.tex}
 
@@ -46,9 +51,9 @@
         \toprule
         成员 & 正文负责任务 & 说明 \\
         \midrule
-        江李阳 &任务一：&完成任务一和实验报告对应章节的撰写 \\
-        王健一 & 任务二：&完成任务二和实验报告对应章节的撰写 \\
-        邱泽辉 & 实验原理、总结：&审查修改最终实验报告，补全实验原理、实验总结章节，汇总实验文件材料 \\
+        江李阳 &任务一 &完成任务一和实验报告对应章节的撰写 \\
+        王健一 & 任务二 &完成任务二和实验报告对应章节的撰写 \\
+        邱泽辉 & 实验原理、总结 &审查修改最终实验报告，补全实验原理、实验总结章节，汇总实验文件材料 \\
         \bottomrule
     \end{tabularx}
 \end{table}
