@@ -15,6 +15,7 @@
 \RequirePackage{booktabs}
 \RequirePackage{tabularx}
 \RequirePackage{longtable}
+\RequirePackage{amsmath}
 \RequirePackage{caption}
 \RequirePackage{titlesec}
 \RequirePackage{fancyhdr}
