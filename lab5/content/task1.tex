@@ -1,0 +1,101 @@
+\section{实验一：实现包过滤防火墙并尝试绕过该防火墙}
+
+\input{content/task1/1target.tex}
+\input{content/task1/2principle.tex}
+
+\subsection{实验环境与网络拓扑}
+
+实验在 WSL2 中通过 Docker Compose 构建隔离网络，用户节点内部运行 QEMU Ubuntu 虚拟机。内核模块编译并加载在该虚拟机的内核中。实验拓扑包含用户主机、SSH 代理服务器、连接两个子网的路由器和 Web 服务器，节点地址如表~\ref{tab:task1-topology} 所示。
+
+\begin{table}[H]
+    \centering
+    \caption{实验一节点地址与用途}
+    \label{tab:task1-topology}
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.5cm} l X}
+        \toprule
+        节点 & 实验地址 & 用途 \\
+        \midrule
+        用户虚拟机 & \texttt{192.168.1.241/24} & 编译并加载 Netfilter 内核模块，发起 ping、HTTP 和 SOCKS 测试 \\
+        SSH 代理服务器 & \texttt{192.168.1.217/24} & 接收用户主机的 SSH 动态端口转发连接 \\
+        路由器 & \texttt{192.168.1.254/24}；\texttt{192.168.4.254/24} & 连接用户子网与 Web 子网 \\
+        Web 服务器 & \texttt{192.168.4.105/24} & 提供 HTTP 测试页面，作为固定目的 IP 过滤对象 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+用户虚拟机运行 Ubuntu 24.04.5 LTS，内核版本为 \texttt{6.8.0-151-generic}。其 \texttt{eth0} 位于用户子网，另有 QEMU 管理接口；到 Web 子网的路由经 \texttt{192.168.1.254} 转发。图~\ref{fig:task1-user-config} 展示虚拟机地址和路由配置。
+
+\labfigure[0.96\linewidth]{figures/task1/origin_user_config.png}{用户虚拟机的网卡地址及到 Web 子网的路由}{fig:task1-user-config}
+
+\subsection{模块实现与编译}
+
+实验模块由 \texttt{nf\_blockicmppkt\_handler()} 和 \texttt{nf\_blockipaddr\_handler()} 两个处理函数实现。前者检查 IPv4 首部的协议字段，丢弃 ICMP 包；后者比较目的地址与配置的固定地址，丢弃发往 Web 服务器的包。两种规则分别由 \texttt{block\_icmp} 和 \texttt{block\_ip} 参数控制，因而可以单独测试或同时启用。关键判断如下：
+
+\begin{lstlisting}[language=C,caption={ICMP 与固定目的 IP 过滤的关键判断}]
+/* nf_blockicmppkt_handler */
+if (iph && iph->protocol == IPPROTO_ICMP) {
+    return NF_DROP;
+}
+
+/* nf_blockipaddr_handler */
+if (iph && iph->daddr == blocked_addr) {
+    return NF_DROP;
+}
+\end{lstlisting}
+% 两个处理函数注册在 IPv4 的本地出站钩子 \texttt{NF\_INET\_LOCAL\_OUT}。因此，模块检查的是用户虚拟机本地生成的出站数据包。指导书文字要求过滤发往 Web 服务器的数据包，而示例代码使用源地址字段；本实验源码比较目的地址 \texttt{daddr}，以匹配实际过滤目标。
+
+模块通过实验虚拟机内核对应的 headers 编译。构建过程生成了 \texttt{netfilter.ko}；编译输出中的编译器标识差异和因缺少 \texttt{vmlinux} 而跳过 BTF 生成，
+不过这些不影响最终模块生成，结果如图~\ref{fig:task1-module-build} 所示。
+
+\labfigure[0.96\linewidth]{figures/task1/filter_make.png}{在实验虚拟机中编译 Netfilter 内核模块}{fig:task1-module-build}
+
+\subsection{未加载模块}
+
+在未加载防火墙包过滤模块的状态下，测试Ping命令（ICMP）和一般网络访问。用户虚拟机向 Web 服务器发送 ICMP Echo 请求，4 个数据包均收到响应；直接访问 Web 页面也能返回 HTML 内容。两项结果分别见图~\ref{fig:task1-baseline-ping} 和图~\ref{fig:task1-baseline-http},
+这说明在未开启包过滤防火墙过滤的情况下网络通信正常，包可以正常传输。
+
+\labfigure[0.96\linewidth]{figures/task1/before_filt_ping_ok.png}{未加载过滤模块时，用户虚拟机 ping Web 服务器成功}{fig:task1-baseline-ping}
+\labfigure[0.96\linewidth]{figures/task1/before_filt_curl_ok.png}{未加载过滤模块时，用户虚拟机通过 HTTP 访问 Web 页面}{fig:task1-baseline-http}
+
+\subsection{仅过滤 ICMP 数据包}
+
+加载模块时设置 \texttt{block\_icmp=1}、\texttt{block\_ip=0}，只启用 ICMP 过滤。查看模块参数，显示前者为 \texttt{Y}、后者为 \texttt{N}，说明开启了ICMP包过滤，但是没有开启IP过滤；此时 ping Web 服务器丢包率为 100\%，但 HTTP 请求仍成功，说明 TCP 流量未被 ICMP 规则拦截。内核日志中的 \texttt{Drop ICMP packet} 记录进一步确认了过滤函数被触发，结果见图~\ref{fig:task1-icmp-filter}。
+
+\labfigure[0.96\linewidth]{figures/task1/ICMP_filter.png}{仅启用 ICMP 过滤：ping 失败而 HTTP 访问正常}{fig:task1-icmp-filter}
+
+由于该处理函数依据协议类型过滤，而不限定目的地址，发往路由器的 ICMP 包也会被丢弃，如图~\ref{fig:task1-icmp-global} ，发往其他目的地址的ICMP同样被过滤掉了。
+
+\labfigure[0.96\linewidth]{figures/task1/ping_other_dst_also_fail.png}{ICMP 过滤不限定目的地址，发往路由器的 ping 也失败}{fig:task1-icmp-global}
+
+\subsection{仅过滤固定目的 IP}
+
+重新加载模块并设置 \texttt{block\_icmp=0}、\texttt{block\_ip=1}、\texttt{blocked\_ip=192.168.4.105}，此时 ICMP 过滤关闭，固定目的 IP 过滤开启。参数和连通性结果如图~\ref{fig:task1-dst-ip} 所示：发往路由器 \texttt{192.168.1.254} 的 ping 成功，发往 Web 服务器的 ping 失败，说明当前的
+包过滤并不是单纯的过滤ICMP包；
+
+直接 HTTP 请求超时进一步说明了防火墙过滤的是地址为Web服务器的IP地址的包。内核日志记录了对 \texttt{192.168.4.105} 的丢弃操作如图~\ref{fig:task1-dst-http}所示。
+
+
+\labfigure[0.96\linewidth]{figures/task1/dst_ip_filt.png}{仅启用目的 IP 过滤并比较网关与 Web 地址的连通性}{fig:task1-dst-ip}
+\labfigure[0.96\linewidth]{figures/task1/dst_filt_curl_fail.png}{直连 Web 的 HTTP 请求超时，内核日志记录目的地址丢弃}{fig:task1-dst-http}
+
+\subsection{同时启用过滤并通过 SSH 隧道访问}
+同时设置 \texttt{block\_icmp=1} 和 \texttt{block\_ip=1} 后，用户虚拟机到 Web 的 ping 和直接 HTTP 请求均失败，参数状态和过滤日志如图~\ref{fig:task1-both-filters} 所示。
+
+随后在用户虚拟机上通过 SSH 动态端口转发建立本地 SOCKS 代理：
+
+\begin{lstlisting}[language=bash,caption={通过 SSH 建立动态 SOCKS 端口转发}]
+ssh -N -f -D 127.0.0.1:1080 lab@192.168.1.217
+curl --socks5 localhost:1080 http://192.168.4.105/
+\end{lstlisting}
+
+本地 1080 端口由 SSH 客户端监听；curl 将请求交给该 SOCKS 代理，再由代理服务器连接 Web。用户虚拟机发往代理的 SSH 流量目的地址是 \texttt{192.168.1.217}，不匹配固定 Web 地址规则；代理服务器发往 Web 的连接则不经过用户虚拟机上的这段本地出站过滤逻辑。因此，直接访问被拦截时，经隧道的请求能绕过包过滤防火墙规则，正常返回 Web 页面。图~\ref{fig:task1-ssh-bypass} 显示了 1080 端口监听及 SOCKS 请求成功的结果。
+
+\labfigure[0.96\linewidth]{figures/task1/same_time_filt_verify.png}{同时启用两项过滤后，直接访问 Web 被阻断}{fig:task1-both-filters}
+\labfigure[0.96\linewidth]{figures/task1/proxy_k.png}{本地 SOCKS 端口监听并通过 SSH 隧道访问 Web}{fig:task1-ssh-bypass}
+
+\subsection{结果分析}
+
+% 完成隧道测试后执行 \texttt{rmmod netfilter}。模块卸载后，\texttt{lsmod} 不再显示 \texttt{netfilter}，再次 ping Web 和访问 HTTP 均恢复成功。该恢复结果根据实验终端记录整理，本节未另附截图。
+
+对照结果表明，两种过滤条件可以分别控制：仅启用 ICMP 规则时，ICMP 失败而 HTTP 正常；仅启用目的 IP 规则时，发往 Web 地址的 ICMP 与 HTTP 均被丢弃，而其他目的地址仍可通信。两项规则同时启用时，直接访问 Web 失败；SSH 动态转发通过改变用户虚拟机直接连接的目的地址，使请求经代理到达 Web。

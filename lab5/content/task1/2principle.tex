@@ -1,0 +1,19 @@
+\subsection{实验原理}
+\subsubsection{包过滤防火墙}
+包过滤（packet filter）防火墙根据接收或发送的数据包的网络层、传输层字段匹配安全规则，并据此接受、转发或丢弃数据包。常见的匹配条件包括：
+\begin{itemize}
+    \item 数据包协议类型：TCP、UDP、ICMP、IGMP等；
+    \item 源、目的IP地址和端口（FTP、HTTP、DNS等）；
+    \item IP选项：源路由、记录路由等；
+    \item TCP选项：SYN、ACK、FIN、RST等；
+    \item 其他协议字段，例如 ICMP 类型和代码；
+    \item 数据包流向以及流经的网络接口，例如入站、出站、\texttt{eth0} 或 \texttt{eth1}。
+\end{itemize}
+包过滤防火墙按照规则顺序匹配数据包；匹配到终止处理的规则后，后续规则不再检查。因此，规则顺序会影响最终的过滤结果。
+
+\subsubsection{Netfilter}
+Netfilter 是 Linux 内核提供的数据包处理框架。内核在协议栈的钩子点调用已注册的处理函数，函数可接受或丢弃经过该位置的数据包。本实验在 IPv4 本地出站钩子 \texttt{NF\_INET\_LOCAL\_OUT} 上注册两个处理函数：\texttt{nf\_blockicmppkt\_handler()} 根据 IP 首部中的协议字段过滤 ICMP；\texttt{nf\_blockipaddr\_handler()} 根据目的 IPv4 地址过滤发往指定 Web 服务器的数据包。
+
+
+\subsubsection{SSH隧道绕过包过滤防火墙}
+SSH 隧道通过 SSH 连接转发应用流量。使用动态端口转发时，SSH 客户端在本机监听 SOCKS 端口，应用将请求交给该端口后，SSH 将流量送至代理服务器，再由代理服务器连接目标主机。对于只检查用户主机出站数据包的本地过滤模块，模块看到的是发往代理服务器的 SSH 连接，而不是代理服务器后续发往 Web 的连接，因此可以形成对该本地规则的绕过路径。
