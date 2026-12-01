@@ -1,0 +1,40 @@
+\documentclass{lab1report}
+\usepackage{float}
+\usepackage{needspace}
+
+% 沿用前几次报告的封面信息；完成时间留待提交时填写。
+\course{网络安全}
+\reporttitle{实验报告}
+\student{\begin{tabularx}{\linewidth}{@{}>{\centering\arraybackslash}X@{}}
+江李阳（202400460042）\\[-0.2ex]\hline
+王健一（202400460037）\\[-0.2ex]\hline
+邱泽辉（202400460046）\\[-0.2ex]\hline
+\end{tabularx}}
+\instructor{郭山清}
+\college{网络空间安全学院}
+\major{密码科学与技术2024级一班}
+\completiondate{}
+
+% 需要引用时取消下面两行的注释，并使用 make LATEXMK_FLAGS= 编译。
+% \addbibresource{references.bib}
+
+\newcommand{\labinputexperiment}[1]{%
+    \titleformat{\section}[block]{\centering\heiti\zihao{3}}{\thesection}{0.75em}{}%
+    \input{#1}%
+    \titleformat{\section}{\heiti\zihao{3}}{\thesection}{0.75em}{}%
+}
+
+\begin{document}
+\makecover
+
+\input{content/1lab_target.tex}
+\input{content/2lab_principle.tex}
+\input{content/configuration.tex}
+\labinputexperiment{content/task1.tex}
+\labinputexperiment{content/task2.tex}
+\input{content/discussion.tex}
+
+\appendix
+\input{content/append/key-code.tex}
+% \printbibliography[heading=labbibliography]
+\end{document}
