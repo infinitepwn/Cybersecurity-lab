@@ -1,0 +1,240 @@
+{
+  "main": {
+    "id": "6834e9dd143daabe",
+    "type": "split",
+    "children": [
+      {
+        "id": "954f0ac88b985f54",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "e13abda483e7eb19",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "网络安全复习笔记/00-山大期末题型与预测.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "00-山大期末题型与预测"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "e5778b0a9bd9b742",
+    "type": "split",
+    "children": [
+      {
+        "id": "24bd526fdd515654",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "7d01059760259f21",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "文件列表"
+            }
+          },
+          {
+            "id": "b56c4cf908371cb9",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "搜索"
+            }
+          },
+          {
+            "id": "ecf2d8efc596f032",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "书签"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "11302d4adb17a894",
+    "type": "split",
+    "children": [
+      {
+        "id": "27995c55b99527c5",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "38d61b3916f2eb10",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "网络安全复习笔记/00-山大期末题型与预测.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "反向链接"
+            }
+          },
+          {
+            "id": "62162e2f403ebd9c",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "网络安全复习笔记/00-山大期末题型与预测.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "出链"
+            }
+          },
+          {
+            "id": "526b7b2141a32a16",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "标签"
+            }
+          },
+          {
+            "id": "913ad7b43c1643f8",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "添加笔记属性"
+            }
+          },
+          {
+            "id": "dd43c55ed560fa3e",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "网络安全复习笔记/00-山大期末题型与预测.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "大纲"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:打开快速切换": false,
+      "graph:查看关系图谱": false,
+      "canvas:新建白板": false,
+      "daily-notes:打开/创建今天的日记": false,
+      "templates:插入模板": false,
+      "command-palette:打开命令面板": false,
+      "bases:新建数据库": false
+    }
+  },
+  "active": "e13abda483e7eb19",
+  "lastOpenFiles": [
+    "网络安全复习笔记/04-TCP攻击与防御.md",
+    "网络安全复习笔记/03 局域网安全/03 ARP 攻击.md",
+    "网络安全复习笔记/03 局域网安全/03 ARP 请求应答与缓存.md",
+    "网络安全复习笔记/03 局域网安全/03 网卡与以太网帧.md",
+    "网络安全复习笔记/02 漏洞/02 缺陷漏洞利用与攻击.md",
+    "网络安全复习笔记/02 漏洞/02 漏洞.md",
+    "网络安全复习笔记/01 基础知识/01 下一跳与数据包转发.md",
+    "网络安全复习笔记/00 跨章复习/00 综合练习.md",
+    "网络安全复习笔记/00 跨章复习/00 状态表与身份校验.md",
+    "网络安全复习笔记/00 跨章复习/00 周二考前冲刺.md",
+    "网络安全复习笔记/09 入侵检测/09 特征检测与异常检测.md",
+    "网络安全复习笔记/09 入侵检测/09 入侵检测.md",
+    "网络安全复习笔记/09 入侵检测/09 IDS、IPS 与防火墙.md",
+    "网络安全复习笔记/09 入侵检测/09 HIDS 与 NIDS.md",
+    "网络安全复习笔记/00-九章读图与推演.md",
+    "网络安全复习笔记/05-DNS攻击与防御.md",
+    "网络安全复习笔记/附件/课件图片/05-dns-availability.png",
+    "网络安全复习笔记/附件/教材图片/book-04-05-dns.png",
+    "网络安全复习笔记/附件/课件图片/04-syn-cookie.png",
+    "网络安全复习笔记/附件/教材图片/book-03-10-rst.png",
+    "网络安全复习笔记/附件/教材图片/book-03-08-syn.png",
+    "网络安全复习笔记/00-课件红字重点.md",
+    "网络安全复习笔记/07-邮件攻击与防御.md",
+    "网络安全复习笔记/00 跨章复习/00 九章简答速查.md",
+    "网络安全复习笔记/00 跨章复习/00 一次 HTTPS 访问.md",
+    "网络安全复习笔记/00-山大期末题型与预测.md",
+    "网络安全复习笔记/09 入侵检测/09 Snort 的处理流程.md",
+    "网络安全复习笔记/08 防火墙/08 iptables 表和链.md",
+    "网络安全复习笔记/08 防火墙/08 ACL 顺序和默认策略.md",
+    "网络安全复习笔记/07 邮件系统/07 DMARC.md",
+    "网络安全复习笔记/07 邮件系统/07 DKIM.md",
+    "网络安全复习笔记/附件/课件图片/07-malware-tree.png",
+    "网络安全复习笔记/附件/课件图片/07-mta-scenarios.png",
+    "网络安全复习笔记/附件/课件图片/red-09-protocol.png",
+    "网络安全复习笔记/附件/课件图片/red-09-pattern.png",
+    "网络安全复习笔记/附件/课件图片/red-05-type.png",
+    "网络安全复习笔记/附件/教材图片",
+    "library-read-72rddp1i/计算机网络安全实践教程-9787302697329(2025.07).pdf",
+    "library-read-72rddp1i",
+    "网络安全复习笔记/附件/复习示意图",
+    "lab5/content/task1/2principle.tex",
+    "lab5/content/task1/1target.tex",
+    "lab5/content/append/key-code.tex",
+    "lab5/figures/task2",
+    "lab5/figures/task1",
+    "lab5/dist/report.pdf"
+  ]
+}
