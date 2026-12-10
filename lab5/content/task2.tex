@@ -1,1 +1,193 @@
 \section{实验二：防火墙综合应用实验}
+
+\begingroup
+\setlength{\emergencystretch}{4em}
+
+\subsection{实验目的与原理}
+
+本实验通过路由器区域访问控制、主机防火墙和 Web 应用防火墙，完成不同网络区域之间的访问权限配置，并观察规则生效前后的通信结果。实验内容包括 Router1 的区域转发、User 上的 TCP 扫描检测与 Fail2ban 联动、WindowsServer 的端口和程序访问限制、Router2 的 Web 服务转发，以及 ModSecurity 对路径穿越请求的拦截。
+
+路由器根据数据包所属区域和连接状态决定是否转发，允许已建立连接的响应返回，同时限制其他区域主动发起的新连接。iptables 检查 TCP 标志位并生成日志，Fail2ban 从日志中提取源地址，达到阈值后将该地址加入封禁链。Windows 防火墙分别按目的端口和程序路径匹配流量。ModSecurity 则检查 HTTP 请求参数，通过 OWASP Core Rule Set（CRS）识别路径穿越并返回拒绝响应。
+
+\subsection{实验环境与网络拓扑}
+
+实验在 Windows 11 宿主机上的 VirtualBox 中进行。Router1、Router2 运行 OpenWrt，Ops、User、Attacker 和 WebServer 为 Linux 虚拟机，服务器区运行 WindowsServer。各子网通过 VirtualBox 内部网络连接，\texttt{10.1.1.0/24} 为模拟公网网段。各主机地址和默认网关如表~\ref{tab:task2-hosts} 所示，子网掩码均为 \texttt{/24}。
+
+\begin{table}[H]
+    \centering
+    \caption{实验二主机地址与网络区域}
+    \label{tab:task2-hosts}
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabularx}{\linewidth}{l l l X}
+        \toprule
+        主机 & IP 地址 & 默认网关 & 网络区域 \\
+        \midrule
+        Ops & \texttt{192.168.1.100} & \texttt{192.168.1.1} & 运维区，IntNet4 \\
+        WindowsServer & \texttt{192.168.2.100} & \texttt{192.168.2.1} & 服务器区，IntNet2 \\
+        User & \texttt{192.168.3.10} & \texttt{192.168.3.1} & 用户区，IntNet0 \\
+        Attacker & \texttt{192.168.3.20} & \texttt{192.168.3.1} & 用户区，IntNet0 \\
+        WebServer & \texttt{192.168.4.105} & \texttt{192.168.4.1} & Web 子网，IntNet1 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Router1 的三个内部接口分别连接运维区、用户区和服务器区，地址为 \texttt{192.168.1.1}、\texttt{192.168.3.1} 和 \texttt{192.168.2.1}；其 WAN 地址为 \texttt{10.1.1.100}。Router2 的 WAN 地址为 \texttt{10.1.1.200}，内部接口地址为 \texttt{192.168.4.1}。两台路由器通过 IntNet3 相连，WebServer 经 Router2 接入模拟公网。测试在打开的虚拟机窗口中进行，并保存相应终端和浏览器画面。
+
+\subsection{通过 Router1 配置区域访问权限}
+
+在 Ops 上通过浏览器进入 Router1 的 LuCI 防火墙页面，将运维接口划入 \texttt{ops} 区域，用户区和服务器区接口划入内部 \texttt{lan} 区域。配置 \texttt{ops} 到 \texttt{lan} 的转发，使运维主机可以主动访问这两个区域；内部区域允许用户区与服务器区互访，向运维区发起的新连接则被拒绝。运维区不配置到 WAN 的转发权限，从而限制其访问模拟公网。
+
+首先从 Ops 测试访问 Attacker 的 \texttt{192.168.3.20} 和 Router2 的 \texttt{10.1.1.200}。前者收到响应，后者请求超时；从 Attacker 主动访问 Ops 时，Router1 返回不可达信息。随后从 WindowsServer 分别连接 User 和 Ops 的 SSH 端口：
+
+\begin{lstlisting}[caption={从服务器区检查用户区与运维区访问权限}]
+Test-NetConnection 192.168.3.10 -Port 22
+Test-NetConnection 192.168.1.100 -Port 22
+\end{lstlisting}
+
+图~\ref{fig:task2-zone-access} 中，WindowsServer 的源地址为 \texttt{192.168.2.100}，连接 User 时 \texttt{TcpTestSucceeded} 为 \texttt{True}，连接 Ops 时为 \texttt{False}，同时出现 \texttt{DestinationPortUnreachable}。这说明服务器区可以访问用户区，而主动访问运维区的连接被拒绝。用户区访问服务器区的结果在后续 3389 端口测试中体现：关闭 Windows 端口阻断规则时，Attacker 能成功连接 WindowsServer。
+
+\labfigure[0.96\linewidth]{figures/task2/21-服务器区访问用户区和运维区.png}{WindowsServer 可以访问 User，但不能主动连接 Ops}{fig:task2-zone-access}
+
+\subsection{在 User 上配置 TCP 扫描检测与自动封禁}
+
+\subsubsection{配置 iptables 与 Fail2ban}
+
+在 User 上保存原有规则后，配置扫描检查链。先允许回环、已建立连接、ICMP 和 SSH 流量，再对新建 TCP 连接进行速率限制，并为异常 SYN、ACK 数据包生成带有 \texttt{SYN scan:}、\texttt{ACK scan:} 前缀的日志。将 INPUT 和 FORWARD 默认策略设为 DROP，OUTPUT 默认策略设为 ACCEPT，最后通过 \texttt{netfilter-persistent save} 保存规则。
+
+Fail2ban 的 \texttt{tcp-scan} 监控器读取 \texttt{/var/log/syslog}，在 100 秒内累计 5 次匹配后封禁源地址，封禁时间为 600 秒。过滤器通过日志中的 \texttt{SRC=} 字段提取地址，关键配置如下：
+
+\begin{lstlisting}[caption={Fail2ban 扫描监控器及日志匹配规则}]
+# /etc/fail2ban/jail.d/experiment2.local
+[tcp-scan]
+enabled = true
+filter = tcp-scan
+action = iptables-allports[name=TCP-scan, protocol=tcp]
+logpath = /var/log/syslog
+bantime = 600
+findtime = 100
+maxretry = 5
+
+# /etc/fail2ban/filter.d/tcp-scan.conf
+[Definition]
+failregex = ^.*SYN scan:.*SRC=<HOST>.*$
+            ^.*ACK scan:.*SRC=<HOST>.*$
+\end{lstlisting}
+
+本次使用 \texttt{iptables-allports} 动作，将被识别的源地址加入全 TCP 端口封禁链。重启 Fail2ban 后，先从 Attacker 通过 SSH 登录 User，确认扫描前的登录连接正常。
+
+\subsubsection{发起扫描并检查封禁结果}
+
+在 Attacker 上使用 Nmap 分别进行 ACK 和 SYN 全端口扫描，命令如下：
+
+\begin{lstlisting}[language=bash,caption={从 Attacker 对 User 进行 TCP 全端口扫描}]
+sudo nmap -sA -p- -Pn --max-retries 0 --min-rate 5000 192.168.3.10
+sudo nmap -sS -p- -Pn --max-retries 0 --min-rate 5000 192.168.3.10
+\end{lstlisting}
+
+扫描覆盖 1 至 65535 端口，采用零次重传和指定发送速率。图~\ref{fig:task2-nmap} 中，两次扫描的结果均显示端口为 \texttt{filtered}。结合后续封禁链和 SSH 测试，可以看到扫描数据包被规则过滤，并触发了源地址封禁。
+
+\labfigure[0.96\linewidth]{figures/task2/12-SYN和ACK全端口扫描.png}{Attacker 对 User 进行 ACK、SYN 全端口扫描}{fig:task2-nmap}
+
+在 User 上执行 \texttt{fail2ban-client status tcp-scan}，可以看到被封禁地址 \texttt{192.168.3.20}，如图~\ref{fig:task2-ban} 所示。再次从 Attacker 发起 SSH 连接时，连接被拒绝，结果见图~\ref{fig:task2-ssh-block}。由此确认封禁动作已经作用于实际网络连接。
+
+\labfigure[0.96\linewidth]{figures/task2/07-Fail2ban封禁攻击者.png}{Fail2ban 的 tcp-scan 监控器封禁攻击者地址}{fig:task2-ban}
+\labfigure[0.96\linewidth]{figures/task2/08-ACK扫描与SSH被拒绝.png}{扫描触发封禁后，Attacker 再次连接 SSH 被拒绝}{fig:task2-ssh-block}
+
+随后在 User 上手动解除封禁并重启服务：
+
+\begin{lstlisting}[language=bash,caption={解除攻击者地址封禁并重启 Fail2ban}]
+sudo fail2ban-client set tcp-scan unbanip 192.168.3.20
+sudo systemctl restart fail2ban
+\end{lstlisting}
+
+解除封禁后，Attacker 再次通过 SSH 成功登录 User，说明扫描识别、地址封禁和手动恢复形成了完整的验证过程，结果分别见图~\ref{fig:task2-unban} 和图~\ref{fig:task2-ssh-restore}。
+
+\labfigure[0.96\linewidth]{figures/task2/09-Fail2ban解除封禁.png}{在 User 上手动解除攻击者地址封禁}{fig:task2-unban}
+\labfigure[0.96\linewidth]{figures/task2/10-解封后SSH登录.png}{解除封禁后，Attacker 重新通过 SSH 登录 User}{fig:task2-ssh-restore}
+
+\subsection{配置 WindowsServer 端口与程序访问规则}
+
+\subsubsection{阻断 TCP 3389 入站连接}
+
+在 WindowsServer 上检查远程桌面服务，使用 \texttt{netstat -ano} 查看端口。图~\ref{fig:task2-rdp-listen} 显示 TCP 3389 处于 \texttt{LISTENING} 状态，说明本机有服务接收该端口的连接。
+
+\labfigure[0.96\linewidth]{figures/task2/15-Windows远程桌面端口监听.png}{WindowsServer 的远程桌面 TCP 3389 端口处于监听状态}{fig:task2-rdp-listen}
+
+为比较规则生效前后的变化，先关闭本次添加的 3389 阻断规则，从 Attacker 测试连接；随后重新启用规则，并重复同一命令：
+
+\begin{lstlisting}[language=bash,caption={从用户区检查 WindowsServer 的 3389 端口}]
+nc -zv -w 4 192.168.2.100 3389
+\end{lstlisting}
+
+关闭阻断规则时，终端显示 \texttt{succeeded}；重新启用后，同一连接显示 \texttt{timed out}，如图~\ref{fig:task2-rdp-block} 所示。这说明用户区到服务器区的路由连通，连接结果的变化来自 Windows 入站规则。该规则匹配 TCP 本地端口 3389，应用于域、专用和公用网络。
+
+\labfigure[0.96\linewidth]{figures/task2/17-3389阻断前后对照.png}{同一 3389 连接在 Windows 入站规则关闭时成功、开启后超时}{fig:task2-rdp-block}
+
+\subsubsection{阻断 IE 程序出站访问}
+
+在 WindowsServer 上为 \texttt{C:\textbackslash Program Files\textbackslash Internet Explorer\textbackslash iexplore.exe} 配置出站阻断，并应用于全部网络配置文件。测试发现，单独配置这一程序路径后，IE 仍然能够访问实验网站，如图~\ref{fig:task2-ie64} 所示。
+
+\labfigure[0.96\linewidth]{figures/task2/18-IE仅阻断64位仍可访问.png}{仅阻断 64 位程序路径时，IE 仍能访问实验网页}{fig:task2-ie64}
+
+进一步查看 \texttt{Get-Process iexplore} 的程序路径，发现 IE 同时存在 64 位主进程和位于 \texttt{Program Files (x86)} 下的 32 位子进程，如图~\ref{fig:task2-ie-path} 所示。因此增加针对 32 位 \texttt{iexplore.exe} 的出站阻断规则，并重新启动 IE 进行测试。
+
+\labfigure[0.96\linewidth]{figures/task2/19-IE进程实际路径.png}{检查 IE 主进程和实际使用的 32 位子进程路径}{fig:task2-ie-path}
+
+两条程序规则均启用后，IE 访问实验网站显示“无法访问此页”，如图~\ref{fig:task2-ie-block} 所示。该结果说明按程序进行访问控制时，需要匹配实际发起连接的可执行文件路径。
+
+\labfigure[0.96\linewidth]{figures/task2/20-IE双路径阻断后.png}{同时阻断两个 IE 程序路径后，网页访问失败}{fig:task2-ie-block}
+
+\subsection{在 Router2 上配置 Web 服务转发与访问控制}
+
+Router2 使用 OpenWrt 实现 Web 服务发布：将 WAN 地址 \texttt{10.1.1.200} 的 TCP 80、443 端口分别转发至 WebServer \texttt{192.168.4.105} 的对应端口，其他新建转发由默认拒绝策略处理。配置回到 \texttt{192.168.3.0/24} 和 \texttt{192.168.2.0/24} 的路由，下一跳为 Router1 的 \texttt{10.1.1.100}。完成后使用 \texttt{fw4 check} 检查防火墙配置，结果如图~\ref{fig:task2-router2} 所示。
+
+\labfigure[0.96\linewidth]{figures/task2/06-Router2-NAT配置.png}{Router2 配置 Web 端口转发并检查防火墙配置}{fig:task2-router2}
+
+从 Attacker 访问 \texttt{http://10.1.1.200/}，请求经 Router1 和 Router2 到达 WebServer；后续测试网页返回的内容进一步确认了 HTTP 转发成功。随后使用 curl 检查 HTTPS：
+
+\begin{lstlisting}[language=bash,caption={通过 Router2 的模拟公网地址检查 HTTPS}]
+curl -skI https://10.1.1.200/
+\end{lstlisting}
+
+图~\ref{fig:task2-https} 显示 HTTPS 请求返回 \texttt{HTTP/1.1 200 OK}，服务器标识为 Apache。命令中的 \texttt{-k} 用于跳过实验 HTTPS 证书验证，\texttt{-I} 只获取响应头。另用 \texttt{nc} 连接模拟公网地址的 TCP 22 端口，结果为 \texttt{Connection refused}，与 Web 端口的成功访问形成对照。本实验在 OpenWrt 中采用按服务端口的 DNAT 配置，发布范围为 HTTP 和 HTTPS。
+
+\labfigure[0.96\linewidth]{figures/task2/22-HTTPS转发验证.png}{经 Router2 转发访问 HTTPS，服务器返回 HTTP 200}{fig:task2-https}
+
+\subsection{使用 ModSecurity 阻断路径穿越}
+
+\subsubsection{检测模式下测试文件读取}
+
+WebServer 运行 Apache2、PHP、ModSecurity 和 OWASP CRS。网站根目录包含 \texttt{UserManual.php}、\texttt{Public/Notice.txt} 和 \texttt{Private/Secret.txt}。测试文件使用模拟数据，PHP 程序将请求参数 \texttt{file} 拼接到 \texttt{Public/} 后，再读取对应文件。
+
+当参数为 \texttt{Notice.txt} 时，程序读取公开目录中的通知文件；当参数为 \texttt{../Private/Secret.txt} 时，拼接路径越过公开目录，定位到 Private 下的文件。在 \texttt{SecRuleEngine DetectionOnly} 状态下，从 Attacker 经 Router2 分别发送两个请求：
+
+\begin{lstlisting}[language=bash,caption={比较正常文件读取与路径穿越请求}]
+curl -i 'http://10.1.1.200/UserManual.php?file=Notice.txt'
+curl -i 'http://10.1.1.200/UserManual.php?file=../Private/Secret.txt'
+\end{lstlisting}
+
+图~\ref{fig:task2-waf-before} 中，两次请求均返回 \texttt{200 OK}。正常请求读到公开通知，路径穿越请求读到了包含 \texttt{LAB-DATA-ONLY} 的模拟 Secret 内容，说明参数中的相对路径改变了实际读取位置。
+
+\labfigure[0.96\linewidth]{figures/task2/13-WAF启用前正常与路径穿越.png}{检测模式下，正常请求和路径穿越请求均能读取文件}{fig:task2-waf-before}
+
+\subsubsection{开启拦截并重复请求}
+
+保存原配置，将 \texttt{/etc/modsecurity/modsecurity.conf} 中的规则引擎设置改为 \texttt{SecRuleEngine On}，然后检查并重载 Apache：
+
+\begin{lstlisting}[language=bash,caption={开启 ModSecurity 拦截并重载 Apache}]
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+\end{lstlisting}
+
+再次发送相同的两个请求，正常文件请求仍返回 HTTP 200，而路径穿越请求变为 \texttt{403 Forbidden}，结果如图~\ref{fig:task2-waf-after} 所示。Apache 日志同时记录源地址 \texttt{192.168.3.20} 的请求被 ModSecurity 拦截，CRS 的异常评分阻断规则 \texttt{949110} 被触发。这说明请求在进入文件读取流程前被 WAF 拒绝，正常文件访问则继续保留。
+
+\labfigure[0.96\linewidth]{figures/task2/14-WAF启用后阻断路径穿越.png}{开启 ModSecurity 后，路径穿越请求返回 HTTP 403}{fig:task2-waf-after}
+
+\subsection{结果分析}
+
+本实验将访问控制分别配置在区域转发、主机端口、程序出站和 HTTP 请求四个层面。Router1 的测试中，服务器区能够连接用户区，而主动连接运维区失败；Windows 3389 的前后对照说明区域连通与主机端口限制可以独立控制。User 上的扫描日志触发 Fail2ban 自动封禁，解除封禁后 SSH 登录恢复，体现了日志检测与网络规则联动的过程。
+
+程序规则测试中，64 位 IE 主进程与 32 位子进程使用不同路径，补齐子进程规则后实现了出站阻断。Router2 的 HTTP、HTTPS 转发使用户区能够通过模拟公网地址访问 WebServer；ModSecurity 开启前后，同一路径穿越请求从 HTTP 200 变为 HTTP 403，而正常请求保持成功，体现了应用层参数检查对文件读取行为的控制作用。
+
+\endgroup
+
