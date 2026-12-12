@@ -13,7 +13,7 @@
 \instructor{郭山清}
 \college{网络空间安全学院}
 \major{密码科学与技术2024级一班}
-\completiondate{}
+\completiondate{\today}
 
 % 需要引用时取消下面两行的注释，并使用 make LATEXMK_FLAGS= 编译。
 % \addbibresource{references.bib}
@@ -27,13 +27,16 @@
 \begin{document}
 \makecover
 
+\tableofcontents
+\clearpage
+
 \input{content/1lab_target.tex}
-\input{content/2lab_principle.tex}
+% \input{content/2lab_principle.tex}
 \input{content/configuration.tex}
 \labinputexperiment{content/task1.tex}
 \labinputexperiment{content/task2.tex}
 \input{content/discussion.tex}
-
+\pagebreak
 \appendix
 \input{content/append/key-code.tex}
 % \printbibliography[heading=labbibliography]
