@@ -11,7 +11,7 @@
 
 \subsection{实验环境与网络拓扑}
 
-实验在 Windows 11 宿主机上的 VirtualBox 中进行。Router1、Router2 运行 OpenWrt，Ops、User、Attacker 和 WebServer 为 Linux 虚拟机，服务器区运行 WindowsServer。各子网通过 VirtualBox 内部网络连接，\texttt{10.1.1.0/24} 为模拟公网网段。各主机地址和默认网关如表~\ref{tab:task2-hosts} 所示，子网掩码均为 \texttt{/24}。
+实验在 Windows 11 宿主机上的 VirtualBox 中进行。Router1、Router2 运行 OpenWrt，Ops、User、Attacker 和 WebServer 为 Linux 虚拟机，服务器区运行 WindowsServer。各主机地址和默认网关如表~\ref{tab:task2-hosts} 所示。
 
 \begin{table}[H]
     \centering
@@ -44,7 +44,7 @@ Test-NetConnection 192.168.3.10 -Port 22
 Test-NetConnection 192.168.1.100 -Port 22
 \end{lstlisting}
 
-图~\ref{fig:task2-zone-access} 中，WindowsServer 的源地址为 \texttt{192.168.2.100}，连接 User 时 \texttt{TcpTestSucceeded} 为 \texttt{True}，连接 Ops 时为 \texttt{False}，同时出现 \texttt{DestinationPortUnreachable}。这说明服务器区可以访问用户区，而主动访问运维区的连接被拒绝。用户区访问服务器区的结果在后续 3389 端口测试中体现：关闭 Windows 端口阻断规则时，Attacker 能成功连接 WindowsServer。
+图~\ref{fig:task2-zone-access}中，WindowsServer 的源地址为 \texttt{192.168.2.100}，连接 User 时 \texttt{TcpTestSucceeded} 为 \texttt{True}，连接 Ops 时为 \texttt{False}，同时出现 \texttt{DestinationPortUnreachable}。这说明服务器区可以访问用户区，而主动访问运维区的连接被拒绝。用户区访问服务器区的结果在后续 3389 端口测试中体现：关闭 Windows 端口阻断规则时，Attacker 能成功连接 WindowsServer。
 
 \labfigure[0.96\linewidth]{figures/task2/21-服务器区访问用户区和运维区.png}{WindowsServer 可以访问 User，但不能主动连接 Ops}{fig:task2-zone-access}
 

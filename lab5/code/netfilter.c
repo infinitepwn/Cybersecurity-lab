@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
-/* This module runs in the dedicated user VM, never in the WSL host kernel. */
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/ip.h>
