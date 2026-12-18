@@ -7,37 +7,3 @@
 \subsection{内核模块构建文件}
 \lstinputlisting[caption={实验一内核模块 Makefile},label={lst:task1-makefile}]{code/Makefile}
 \Needspace{0.76\textheight}
-\subsection{实验二代码与配置文件说明}
-
-实验二的脚本、测试页面和虚拟机配置记录保存在 \texttt{code/task2/} 目录下。表~\ref{tab:task2-code-files} 按正文中的实验顺序列出各文件的用途。
-
-\begin{table}[H]
-    \centering
-    \caption{防火墙综合应用实验的脚本与测试页面}
-    \label{tab:task2-code-files}
-    \small
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}X@{}}
-        \toprule
-        文件名 & 用途 \\
-        \midrule
-        \texttt{r1-exp2.sh} & 在 Router1 上将运维区单独划分出来，允许运维区主动访问用户区和服务器区，并添加到 Web 子网的静态路由。 \\
-        \addlinespace
-        \texttt{user-exp2.sh} & 在 User 上配置并保存 iptables 规则，记录异常 SYN、ACK 报文。Fail2ban 根据日志中的源地址统计匹配次数，在 100 秒内达到 5 次时封禁该地址 600 秒。 \\
-        \addlinespace
-        \texttt{fix-f2b-root.sh} & 清理调试时遗留的封禁链，将旧配置中的封禁动作改为 \texttt{iptables-allports}，重启 Fail2ban 后解除测试地址的封禁并检查规则状态。 \\
-        \addlinespace
-        \texttt{windows-firewall-exp2.cmd} & 在 WindowsServer 上启用远程桌面服务，配置 TCP 3389 入站规则和 IE 出站规则。实验中分别对 64 位和 32 位 IE 的程序路径设置了阻断规则。 \\
-        \addlinespace
-        \texttt{r2-exp2.sh} & 在 Router2 上将模拟公网地址的 TCP 80、443 端口转发到 WebServer 的对应端口，并配置返回用户区和服务器区的路由。 \\
-        \addlinespace
-        \texttt{UserManual.php} & WebServer 上的文件读取测试页面。页面接收文件名参数，读取实验文件并将内容显示在响应页面中。 \\
-        \addlinespace
-        \texttt{enable-waf.sh} & 备份 ModSecurity 配置，将规则引擎从仅检测模式切换到拦截模式。Apache 配置检查通过后，重载服务使设置生效。 \\
-        \addlinespace
-        \texttt{waf-test.sh} & 在 Attacker 上分别请求公开文件和受限文件，输出 HTTP 响应头及正文，用于对比 ModSecurity 开启拦截前后的访问结果。 \\
-        \bottomrule
-    \end{tabularx}
-\end{table}
-
-其余的 7 份“原始虚拟机配置”文本文件以虚拟机名称区分，记录各节点实验前的处理器数量、内存大小、网卡连接方式和内部网络名称，便于核对实验拓扑及各网卡的初始设置。
