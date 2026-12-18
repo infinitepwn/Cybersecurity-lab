@@ -35,7 +35,13 @@ Router1 的三个内部接口分别连接运维区、用户区和服务器区，
 
 \subsection{通过 Router1 配置区域访问权限}
 
-在 Ops 上通过浏览器进入 Router1 的 LuCI 防火墙页面，将运维接口划入 \texttt{ops} 区域，用户区和服务器区接口划入内部 \texttt{lan} 区域。配置 \texttt{ops} 到 \texttt{lan} 的转发，使运维主机可以主动访问这两个区域；内部区域允许用户区与服务器区互访，向运维区发起的新连接则被拒绝。运维区不配置到 WAN 的转发权限，从而限制其访问模拟公网。
+在 Ops 上通过浏览器进入 Router1 的 LuCI 防火墙页面，
+
+这里实验指导书有点问题，Ops设的网关是192.168.1.1，应该访问192.168.1.1才对
+\labfigure[0.96\linewidth]{figures/task2/error1.png}{Router1 管理页面}{fig:router1-error1}
+
+将运维接口划入 \texttt{ops} 区域，用户区和服务器区接口划入内部 \texttt{lan} 区域。
+配置 \texttt{ops} 到 \texttt{lan} 的转发，使运维主机可以主动访问这两个区域；内部区域允许用户区与服务器区互访，向运维区发起的新连接则被拒绝。运维区不配置到 WAN 的转发权限，从而限制其访问模拟公网。
 
 首先从 Ops 测试访问 Attacker 的 \texttt{192.168.3.20} 和 Router2 的 \texttt{10.1.1.200}。前者收到响应，后者请求超时；从 Attacker 主动访问 Ops 时，Router1 返回不可达信息。随后从 WindowsServer 分别连接 User 和 Ops 的 SSH 端口：
 
