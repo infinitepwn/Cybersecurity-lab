@@ -1,0 +1,285 @@
+\Needspace{15\baselineskip}
+\section{实验二：防火墙综合应用实验}
+
+\begingroup
+\setlength{\emergencystretch}{4em}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+% 只在排版时截取相关窗口，保留原始截图。裁边顺序为左、下、右、上。
+\newcommand{\taskshot}[5][0 0 0 0]{%
+    \begin{figure}[H]
+        \centering
+        \includegraphics[trim={#1},clip,width=#2\linewidth]{figures/task2/#3.png}
+        \caption{#4}\label{fig:task2-#5}
+    \end{figure}%
+}
+
+\subsection{实验目的}
+
+本实验练习根据防护目标配置防火墙规则，涵盖路由器、主机和 Web 应用三个层面。
+
+\begin{enumerate}[label=\arabic*.,leftmargin=3.5em]
+    \item 掌握防火墙规则的配置与管理。
+    \item 配置网络隔离和特定资源的访问规则。
+    \item 了解 Web 应用防火墙如何拦截异常请求。
+\end{enumerate}
+
+\subsection{实验环境与网络拓扑}
+
+实验环境由 VirtualBox 和 GNS3 搭建。Router1 在 VirtualBox 中运行 OpenWrt，分别连接运维区、服务器区和用户区。Router2 使用 GNS3 中的 Cisco 7200，WebServer 接在 Router2 的内网侧，两台路由器之间以 \texttt{10.1.1.0/24} 模拟公网，各主机的 IP 地址和网关见表~\ref{tab:task2-hosts}。
+
+\begin{table}[H]
+    \centering
+    \caption{实验二各主机的 IP 地址及网关规划}
+    \label{tab:task2-hosts}
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}l l l l@{}}
+        \toprule
+        主机 & 所在区域 & IP 地址 & 网关 \\
+        \midrule
+        Ops & 运维区 & \texttt{192.168.1.100} & \texttt{192.168.1.1} \\
+        WindowsServer & 服务器区 & \texttt{192.168.2.100} & \texttt{192.168.2.1} \\
+        User & 用户区 & \texttt{192.168.3.10} & \texttt{192.168.3.1} \\
+        Attacker & 用户区 & \texttt{192.168.3.20} & \texttt{192.168.3.1} \\
+        WebServer & Web 子网 & \texttt{192.168.4.105} & \texttt{192.168.4.1} \\
+        \bottomrule
+    \end{tabular*}
+\end{table}
+
+\subsection{通过运维主机配置各区的网络访问权限}
+
+在 Ops 上通过浏览器登录 Router1 的 LuCI，使用图形界面配置防火墙。指导书给出的登录地址为 \texttt{192.168.0.1}，本实验中 Router1 的运维区接口地址为 \texttt{192.168.1.1}，因此从 Ops 访问 \texttt{http://192.168.1.1/cgi-bin/luci/}。
+
+\taskshot[55 450 90 28]{0.96}{error1}{指导书中给出的 Router1 登录地址}{luci-guide}
+\taskshot[130 180 165 81]{0.78}{login}{在 Ops 上访问 Router1 的运维区接口，进入 LuCI 登录页面}{luci}
+
+登录后，在 Network 菜单中打开 Firewall 页面，分别新建 \texttt{OpsZone}、\texttt{ServerZone} 和 \texttt{UserZone}，并为各区域绑定对应网卡。在 \texttt{OpsZone} 的 Advanced Settings 中选中连接运维区的网卡 \texttt{eth0}，如图~\ref{fig:task2-device} 所示。
+
+\taskshot[43 357 0 7]{0.89}{config2}{将连接运维区的网卡 eth0 绑定到 OpsZone}{device}
+
+用户区和服务器区之间允许双向转发。\texttt{OpsZone} 的转发目标设为 \texttt{ServerZone} 和 \texttt{UserZone}，后两个区域均不将 \texttt{OpsZone} 设为转发目标。只有用户区和服务器区允许转发到 \texttt{wan}。设置完成后保存并应用配置。
+
+\taskshot[10 210 0 240]{0.98}{config}{Router1 上各区域允许转发到的目的区域}{zones}
+
+\subsection{在 User 上配置 TCP 扫描检测与自动封禁}
+
+\subsubsection{配置 iptables}
+
+在 User 上放行已建立连接和相关连接的流量，并保留 TCP 22 端口用于 SSH 测试。对其余 SYN 报文限速，平均每秒放行 1 个，突发上限为 3 个。将 INPUT 和 FORWARD 的默认策略设为 DROP，OUTPUT 设为 ACCEPT，并保存规则。
+
+\Needspace{25\baselineskip}
+\begin{lstlisting}[language=bash,caption={第一次在 User 上按指导书配置 iptables},basicstyle=\ttfamily\footnotesize,commentstyle=\color{black!65}]
+# 清空原有规则，删除自定义链
+iptables -F
+iptables -X
+
+# 放行已建立的连接、相关连接和 SSH
+iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -p tcp --dport 22 -j ACCEPT
+
+# 对 SYN 包限速
+iptables -A INPUT -p tcp --syn -m limit --limit 1/s --limit-burst 3 -j ACCEPT
+iptables -A INPUT -p tcp --syn -j DROP
+
+# 记录并丢弃 SYN 扫描报文
+iptables -A INPUT -p tcp --tcp-flags SYN,ACK,FIN,RST SYN \
+    -m limit --limit 1/s --limit-burst 3 -j LOG --log-prefix "SYN scan: "
+iptables -A INPUT -p tcp --tcp-flags SYN,ACK,FIN,RST SYN -j DROP
+
+# 记录并丢弃 ACK 扫描报文
+iptables -A INPUT -p tcp --tcp-flags SYN,ACK,FIN,RST ACK \
+    -m limit --limit 1/s --limit-burst 3 -j LOG --log-prefix "ACK scan: "
+iptables -A INPUT -p tcp --tcp-flags SYN,ACK,FIN,RST ACK -j DROP
+
+# 设置默认策略并保存
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT ACCEPT
+netfilter-persistent save
+\end{lstlisting}
+
+\taskshot[20 53 39 58]{0.79}{iptables}{第一次在 User 上配置并保存的 iptables 规则}{iptables}
+
+应用防火墙规则后，User 无法打开网页，域名查询显示 \texttt{127.0.0.53\#53} 超时。
+
+\taskshot[625 360 10 218]{0.75}{error2}{User 向本机的 DNS 解析服务发起查询时超时}{dns-error}
+
+\texttt{127.0.0.53} 是本机 DNS 解析服务的地址。INPUT 链默认丢弃流量，原有规则未放行回环接口 \texttt{lo}。在 INPUT 链首部加入 \verb|iptables -I INPUT 1 -i lo -j ACCEPT| 后，User 恢复了网页访问。
+
+\taskshot[0 158 0 27]{0.96}{fix1}{放行回环接口的流量后，User 可以正常打开网页}{dns-fix}
+
+\subsubsection{配置 Fail2ban}
+
+Fail2ban 匹配 iptables 日志中带有 \texttt{SYN scan:} 或 \texttt{ACK scan:} 前缀的记录，并从 \texttt{SRC=} 字段提取源 IP 地址。两条匹配规则写入 \texttt{/etc/fail2ban/filter.d/tcp-scan.conf}。
+
+\begin{lstlisting}[caption={tcp-scan 过滤器的匹配规则}]
+[Definition]
+failregex = ^.*SYN scan:.*SRC=<HOST>.*$
+            ^.*ACK scan:.*SRC=<HOST>.*$
+\end{lstlisting}
+
+\Needspace{16\baselineskip}
+在 \texttt{/etc/fail2ban/jail.local} 中添加 \texttt{[tcp-scan]}，监控 \texttt{/var/log/syslog}。\texttt{tcp-scan} 的 \texttt{maxretry} 设为 5，覆盖默认值 3。同一源 IP 地址的日志在 100 秒内累计匹配 5 次时触发封禁，封禁时长为 600 秒。
+
+\begin{lstlisting}[caption={指导书中 jail.local 的初始配置}]
+[DEFAULT]
+bantime = 600
+findtime = 100
+maxretry = 3
+
+[tcp-scan]
+enabled = true
+filter = tcp-scan
+action = iptables[name=TCP-scan, port=all, protocol=tcp]
+logpath = /var/log/syslog
+maxretry = 5
+\end{lstlisting}
+
+\Needspace{8\baselineskip}
+重启 Fail2ban 后，用过滤器检查日志匹配情况，并查看 \texttt{Jail list} 中是否已加载 \texttt{tcp-scan}。
+
+\begin{lstlisting}[language=bash,caption={重启 Fail2ban，检查过滤器和监控器的状态}]
+systemctl restart fail2ban
+fail2ban-regex /var/log/syslog /etc/fail2ban/filter.d/tcp-scan.conf
+fail2ban-client status
+\end{lstlisting}
+
+检查过滤器时出现 \texttt{IndexError}，报错位置在 \texttt{datedetector.py}。GitHub Issue~\#3020 记录了 Fail2ban 0.11.2 解析日志日期时出现的同类错误。
+
+\taskshot[0 0 0 9]{0.98}{error3}{检查过滤器时出现 IndexError}{regex-error}
+\taskshot[44 895 155 9]{0.85}{bug}{Fail2ban 的 Issue \#3020 中出现了相同的报错}{bug}
+
+User 运行 Ubuntu 22.04，原先安装的 Fail2ban 版本为 0.11.2。手动安装 1.0.1 后重新检查，日志匹配命令成功执行，\texttt{Jail list} 中已出现 \texttt{tcp-scan}。
+
+\taskshot[148 106 336 549]{0.89}{install}{将 Fail2ban 从 0.11.2 升级到 1.0.1}{install}
+\taskshot[0 0 0 30]{0.88}{fail2ban-status}{日志检查执行完毕，Jail list 中已经有了 tcp-scan}{jail}
+
+\subsubsection{检测 SYN 和 ACK 扫描}
+
+扫描前，Attacker 通过 SSH 正常登录 User。
+
+\taskshot[0 439 22 0]{0.9}{ssh}{扫描前，Attacker 能正常登录 User}{ssh}
+
+在 Attacker 上使用 Nmap 对 User 分别进行 SYN 和 ACK 全端口扫描。首次 SYN 扫描提示重传次数达到上限。ACK 扫描结果中，65534 个端口显示为 \texttt{filtered}，仅 TCP 22 端口显示为 \texttt{unfiltered}。图~\ref{fig:task2-iptables} 中的规则放行了发往 TCP 22 端口的报文，因此该端口的 ACK 报文也能通过。
+
+\taskshot[0 39 22 83]{0.87}{nmap2}{SYN 扫描的重传提示和 ACK 扫描结果}{scan}
+
+\subsubsection{封禁未生效的排查与复测}
+
+在 User 上执行 \texttt{fail2ban-client status tcp-scan}。输出显示累计匹配 107 次，\texttt{Banned IP list} 中已列出 Attacker 的地址 \texttt{192.168.3.20}。断开原有的 SSH 会话后，Attacker 仍能重新登录 User。
+
+\taskshot[28 0 170 30]{0.82}{ban}{User 上的封禁列表中已经出现 192.168.3.20}{ban}
+\taskshot[0 294 0 12]{0.82}{still}{断开原来的连接后，Attacker 仍能重新登录}{still}
+
+封禁列表中的记录表明日志匹配已经生效。新建 SSH 连接仍能通过，因此检查图~\ref{fig:task2-action-old} 中的封禁动作。将 \texttt{action} 改为 \texttt{iptables-allports}，并移除 \texttt{port=all}，使封禁覆盖来自该源地址的 TCP 连接。
+
+\taskshot[124 216 235 535]{0.8}{error4}{指导书中用的是 iptables 动作，端口填的是 all}{action-old}
+\taskshot[10 182 56 196]{0.78}{fix2}{修改 tcp-scan 的封禁动作}{action-new}
+
+\Needspace{9\baselineskip}
+重启 Fail2ban 并重复测试。匹配到 5 条日志后，从 Attacker 重新连接 User 的 TCP 22 端口，终端显示 \texttt{Connection refused}。
+
+\taskshot[0 74 0 36]{0.83}{ban2}{修改封禁动作后，新的 SSH 连接被拒绝}{ssh-ban}
+
+在 User 上手动解除封禁，再从 Attacker 重新登录，检查 SSH 连接是否恢复。
+
+\Needspace{6\baselineskip}
+\begin{lstlisting}[language=bash,caption={手动解除对 Attacker 的封禁并重启 Fail2ban}]
+sudo fail2ban-client set tcp-scan unbanip 192.168.3.20
+sudo systemctl restart fail2ban
+\end{lstlisting}
+
+图~\ref{fig:task2-unban} 中，终端在解封后输出 \texttt{1}。图~\ref{fig:task2-ssh-restore} 显示，同一 SSH 登录操作在封禁期间被拒绝，解封后成功。
+
+\taskshot[1030 42 0 312]{0.92}{retry}{在 User 上查看封禁记录并手动解封}{unban}
+\taskshot[73 458 1035 38]{0.86}{retry}{在 Attacker 上对比解封前后两次 SSH 登录的结果}{ssh-restore}
+
+\Needspace{15\baselineskip}
+\subsection{配置 Windows 本地安全策略}
+
+服务器运行 Windows Server 2019。将 IP 地址和子网掩码分别设为 \texttt{192.168.2.100} 和 \texttt{255.255.255.0}，随后从“服务器管理器”的“工具”菜单打开“本地安全策略”，进入“高级安全 Windows 防火墙”。
+
+\taskshot[175 306 292 111]{0.51}{config3}{配置 Windows Server 2019 的 IP 地址和子网掩码}{windows-ip}
+
+\subsubsection{阻断 TCP 3389 入站连接}
+
+TCP 3389 是远程桌面服务的默认端口。在“入站规则”中新建端口规则，将协议设为 TCP，特定本地端口设为 3389，操作选择“阻止连接”。规则应用于域、专用和公用三种网络配置文件。
+
+\taskshot[154 72 0 94]{0.74}{in}{在入站规则中指定本地 TCP 3389 端口}{rdp-in}
+
+\Needspace{19\baselineskip}
+\subsection{在 Router2 上配置 NAT 和 ACL}
+
+指导书的 Router2 配置使用 \texttt{enable} 和 \texttt{configure terminal} 等 Cisco IOS 命令。本实验在 GNS3 中使用 Cisco 7200 作为 Router2。
+
+\taskshot[255 118 0 91]{1}{Router}{GNS3 中的 Router2 及两块网卡对应的接口编号}{router2}
+
+指导书示例使用 \texttt{0/0} 和 \texttt{0/1}。本实验设备的两个接口分别位于插槽 0 和插槽 1，每个插槽只有一个接口，因此编号为 \texttt{0/0} 和 \texttt{1/0}，如图~\ref{fig:task2-router2} 所示。
+
+\taskshot[0 41 0 28]{0.65}{error8}{指导书中的内侧接口为 0/1，本次使用的内侧接口为 1/0}{interface}
+
+对连接模拟公网的 \texttt{GigabitEthernet0/0} 配置 \texttt{ip nat outside}，对连接 WebServer 的 \texttt{GigabitEthernet1/0} 配置 \texttt{ip nat inside}。随后配置静态 NAT，将 WebServer 的内网地址 \texttt{192.168.4.105} 映射为 \texttt{10.1.1.200}。
+
+为将服务发布范围限定为 HTTP 和 HTTPS，在外侧接口的入方向应用 ACL 100。前两条规则分别允许访问 \texttt{10.1.1.200} 的 TCP 80 和 443 端口，最后一条拒绝其余 IP 流量。
+
+\taskshot[15 11 29 28]{0.9}{check}{Router2 上的静态 NAT 映射和 ACL 100}{router2-check}
+
+保存配置后，NAT 转换表中的 \texttt{Inside global} 和 \texttt{Inside local} 分别显示对外映射地址和内网地址。ACL 第一条规则中的服务名 \texttt{www} 对应 TCP 80 端口。
+
+\Needspace{17\baselineskip}
+\subsection{使用 ModSecurity 阻断目录穿越}
+
+在 WebServer 上重启 Apache 后，执行 \verb|apachectl -M| 查看已加载模块。列表中出现 \texttt{security2\_module (shared)}，说明 ModSecurity 已加载。
+
+\taskshot[0 144 0 25]{0.86}{mod}{查看 Apache 加载的 ModSecurity 模块}{mod}
+
+按照指导书，在 \texttt{/var/www/html} 下创建 \texttt{Public} 和 \texttt{Private} 两个目录，分别存放公开文件 \texttt{Notice.txt} 和私有测试文件 \texttt{Secret.txt}，并编写 \texttt{UserManual.php}。两个文件写入不同的测试内容，便于区分页面返回结果。
+
+\taskshot[15 160 25 18]{0.88}{deploy}{在 WebServer 上创建两个测试文件和 PHP 页面}{deploy}
+
+\subsubsection{确认 Web 测试的访问地址}
+
+指导书正文给出的地址为 \texttt{192.168.4.105}，截图的浏览器地址栏中显示的是 \texttt{127.0.0.1}。后者是回环地址，在 Attacker 的浏览器中输入该地址会访问 Attacker 本机。
+
+\taskshot[10 82 25 8]{0.9}{error9}{指导书正文和浏览器地址栏中给出了两个不同的地址}{address-guide}
+
+从 Attacker 直接访问 WebServer 的内网地址时，浏览器使用 HTTPS，连接失败。随后改用 curl 发送 HTTP 请求，终端提示网络不可达。
+
+\taskshot[17 569 196 9]{0.84}{error6}{浏览器地址栏中使用的是 HTTPS}{https-direct}
+\taskshot[430 171 25 447]{0.91}{error7}{从 Attacker 直接访问 192.168.4.105 的 80 端口，提示网络不可达}{direct}
+
+检查 Router2 的外侧 ACL 后，确认该规则匹配对外映射地址 \texttt{10.1.1.200}。\texttt{192.168.4.105} 是 WebServer 的内网地址，从 Attacker 访问 Web 服务时使用 NAT 映射地址。
+
+\taskshot[22 153 131 144]{0.8}{conflict}{Router2 外侧接口上的 ACL 匹配的是对外映射地址}{acl}
+
+\Needspace{13\baselineskip}
+\subsubsection{检测模式下测试文件读取}
+
+改用对外映射地址 \texttt{10.1.1.200} 后，\texttt{UserManual.php} 成功读取 \texttt{Notice.txt}，页面末尾显示了公开文件的内容。
+
+\taskshot[81 166 239 93]{0.89}{notice}{通过 10.1.1.200 读取 Public 目录下的 Notice.txt}{notice}
+
+\texttt{UserManual.php} 将 \texttt{Public/} 与请求中的文件名拼接，再调用 \texttt{file\_get\_contents()} 读取文件。检测模式下，页面也返回了 \texttt{Private} 目录中的测试内容。
+
+\taskshot[5 149 160 18]{0.89}{secret}{检测模式下，页面返回了 Private 目录下 Secret.txt 的内容}{secret}
+
+图~\ref{fig:task2-secret} 对应的读取路径为 \texttt{Public/../Private/Secret.txt}，解析后指向 \texttt{Private} 目录中的文件。页面返回的内容与图~\ref{fig:task2-deploy} 中写入 \texttt{Secret.txt} 的测试内容一致。
+
+\Needspace{14\baselineskip}
+\subsubsection{开启拦截并重复请求}
+
+此时 \texttt{SecRuleEngine} 设为 \texttt{DetectionOnly}，ModSecurity 只检测请求。在 \texttt{/etc/modsecurity/modsecurity.conf} 中将 \texttt{SecRuleEngine} 改为 \texttt{On}，启用拦截。
+
+\taskshot[25 294 31 99]{0.84}{on}{将 SecRuleEngine 的值改为 On}{on}
+
+保存配置并重启 Apache 后，从 Attacker 刷新先前返回 \texttt{Secret.txt} 内容的页面，服务器返回 \texttt{403 Forbidden}。
+
+\taskshot[77 8 80 92]{0.91}{forbidden}{开启拦截后再次访问同一地址，服务器返回 403 Forbidden}{forbidden}
+\Needspace{14\baselineskip}
+\subsection{结果分析}
+
+初次测试中，Fail2ban 的列表已显示 Attacker 被封禁，随后新建的 SSH 连接仍然成功。修正封禁动作后，新建连接在封禁期间被拒绝，手动解封后恢复。两次复测分别验证了封禁和解封的效果。
+
+读取 \texttt{Notice.txt} 和 \texttt{Secret.txt} 的请求都发往 \texttt{10.1.1.200} 的 TCP 80 端口，访问同一个 PHP 页面，均符合 Router2 的 HTTP 放行规则。ModSecurity 在 WebServer 上检查 \texttt{file} 参数并拦截目录穿越请求。直接访问内网地址时，客户端提示网络不可达。收到 HTTP 403 的那次请求已到达 Web 服务，随后被 ModSecurity 拒绝。
+
+\endgroup
